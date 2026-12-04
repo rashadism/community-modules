@@ -32,7 +32,8 @@ function ate_actor(tag, timestamp, record)
     end
     local labels = kubernetes["labels"]
     local prefix, owner = string.match(group["ate.template.name"], TEMPLATE)
-    if prefix and OWNERS[prefix] then
+    -- The sandbox runtime's own lines stay out of the owner's logs.
+    if prefix and OWNERS[prefix] and group["ate.actor.container.name"] ~= "_sandbox" then
         labels[OWNERS[prefix]] = string.lower(owner)
     end
     for _, key in ipairs(COPIED) do
