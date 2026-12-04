@@ -57,6 +57,31 @@ data:
         Name modify
         Match kube.*
         Set openchoreo_cluster_instance {{ .Values.fluentBitCustomizations.clusterInstance }}
+
+    # Lines of Agent Substrate worker pods get the label of the session's owner.
+    [FILTER]
+        Name          rewrite_tag
+        Match         kube.*
+        Rule          $kubernetes['labels']['ate.dev/worker-pool'] ^.+$ ate.$TAG false
+        Emitter_Name  ate_emitter
+
+    # Parsed under one key, so nothing an agent prints can replace a field of the record.
+    [FILTER]
+        Name                 kubernetes
+        Match                ate.*
+        Kube_Tag_Prefix      ate.kube.var.log.containers.
+        Buffer_Size          15MB
+        Keep_Log             On
+        Merge_Log            On
+        Merge_Log_Key        ate
+        tls.verify           Off
+        Use_Kubelet          true
+
+    [FILTER]
+        Name    lua
+        Match   ate.*
+        script  /fluent-bit/etc/conf/ate-actor.lua
+        call    ate_actor
 {{- if .Values.auditLogs.enabled }}
 
 {{- range $p := .Values.auditLogs.producers }}
@@ -85,7 +110,7 @@ data:
         Logstash_Format On
         Logstash_DateFormat %Y-%m-%d
         Logstash_Prefix container-logs
-        Match kube.*
+        Match_Regex ^(kube|ate)\..*
         Replace_Dots On
         Suppress_Type_Name On
         tls On
@@ -134,4 +159,7 @@ data:
         Name   audit_json
         Format json
 {{- end }}
+
+  ate-actor.lua: |
+{{ .Files.Get "files/ate-actor.lua" | indent 4 }}
 {{- end }}
