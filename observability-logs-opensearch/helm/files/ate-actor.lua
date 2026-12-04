@@ -41,6 +41,10 @@ function ate_actor(tag, timestamp, record)
             labels[key] = group[key]
         end
     end
+    -- A worker pod holds many sessions, so the session stands in for the container.
+    if labels["ate.actor.name"] then
+        kubernetes["container_name"] = labels["ate.actor.name"]
+    end
 
     -- A line that was not JSON is carried as the message.
     if type(line["message"]) == "string" then
