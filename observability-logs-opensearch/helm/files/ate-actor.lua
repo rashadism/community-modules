@@ -10,6 +10,7 @@ local COPIED = { "ate.actor.name", "ate.template.name", "ate.actor.container.nam
 local ENVELOPE = {
     ["time"] = true, ["message"] = true, ["labels"] = true, ["logging.googleapis.com/labels"] = true,
     ["trace_id"] = true, ["span_id"] = true, ["trace_flags"] = true,
+    ["log.iostream"] = true, ["ate.log.partial"] = true,
 }
 
 function ate_actor(tag, timestamp, record)

@@ -125,7 +125,7 @@ data:
 {{- end }}
 {{- end }}
 
-{{- /* The output above matches kube.*, so audit records do not also land there. */}}
+{{- /* The output above matches kube.* and ate.*, so audit records do not also land there. */}}
     [OUTPUT]
         Name opensearch
         Host {{ $out.host }}
