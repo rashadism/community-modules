@@ -1,0 +1,29 @@
+# Lets the data plane's cluster agent apply AteTemplates and worker pools.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runtime-cluster-agent-{{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+rules:
+- apiGroups: ["ate.openriti.dev"]
+  resources: ["atetemplates"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+- apiGroups: ["ate.dev"]
+  resources: ["workerpools"]
+  verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runtime-cluster-agent-{{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runtime-cluster-agent-{{ .Release.Namespace }}
+subjects:
+- kind: ServiceAccount
+  name: {{ .Values.clusterAgent.serviceAccount.name }}
+  namespace: {{ .Values.clusterAgent.serviceAccount.namespace }}

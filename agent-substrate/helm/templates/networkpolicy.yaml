@@ -1,0 +1,74 @@
+{{- if .Values.networkPolicy.enabled }}
+# Callers come from the namespaces that hold agents and from Agent Substrate's egress gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runtime-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: runtime-proxy
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - namespaceSelector:
+        matchExpressions:
+        - key: ate.openriti.dev/atespace
+          operator: Exists
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.substrate.namespace }}
+    ports:
+    - port: http
+      protocol: TCP
+---
+# The session API arrives from runtime-proxy, and an agent's call about its own session from the egress gateway.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runtime-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: runtime-api
+  policyTypes: [Ingress]
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app: runtime-proxy
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.substrate.namespace }}
+    ports:
+    - port: http
+      protocol: TCP
+  {{- if .Values.userApi.openritiApiUrl }}
+  - from:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: {{ .Values.userApi.http.gateway.namespace }}
+    ports:
+    - port: users
+      protocol: TCP
+  {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      app: runtime-controller
+  policyTypes: [Ingress]
+{{- end }}

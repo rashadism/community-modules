@@ -1,0 +1,19 @@
+# Roles for agent sessions. The actions are the module's own, so no default role holds them.
+apiVersion: openriti.dev/v1alpha1
+kind: ClusterAuthzRole
+metadata:
+  name: substrate-session-viewer
+spec:
+  actions:
+    - "substrate.session:view"
+---
+# update covers suspending and waking a session.
+apiVersion: openriti.dev/v1alpha1
+kind: ClusterAuthzRole
+metadata:
+  name: substrate-session-operator
+spec:
+  actions:
+    - "substrate.session:view"
+    - "substrate.session:update"
+    - "substrate.session:delete"

@@ -1,0 +1,177 @@
+# A component type for agents: an AteTemplate, and a Service that is an alias of runtime-proxy.
+apiVersion: openriti.dev/v1alpha1
+kind: ClusterComponentType
+metadata:
+  name: substrate-agent
+  annotations:
+    openriti.dev/display-name: "Substrate agent"
+    openriti.dev/description: "A stateful workload with one sandbox per session, run on Agent Substrate"
+spec:
+  workloadType: proxy
+
+  parameters:
+    openAPIV3Schema:
+      type: object
+      properties:
+        readyProbePath:
+          type: string
+          default: ""
+        sleep:
+          type: object
+          default: {}
+          properties:
+            trigger:
+              type: string
+              enum: [Idle, Never]
+              default: Idle
+            idleAfter:
+              type: string
+              default: 10m
+            busyProbePath:
+              type: string
+              default: ""
+            maxBusy:
+              type: string
+              default: 1h
+        state:
+          type: object
+          default: {}
+          properties:
+            level:
+              type: string
+              enum: [files, rootfs, memory]
+              default: files
+            path:
+              type: string
+              default: /workspace
+        egress:
+          type: array
+          default: []
+          items:
+            type: object
+            required: [host]
+            properties:
+              host:
+                type: string
+              credential:
+                type: object
+                required: [env, header]
+                properties:
+                  env:
+                    type: string
+                  header:
+                    type: string
+                  prefix:
+                    type: string
+                    default: ""
+
+  environmentConfigs:
+    openAPIV3Schema:
+      type: object
+      properties:
+        resources:
+          type: object
+          default: {}
+          properties:
+            cpu:
+              type: string
+              default: 250m
+            memory:
+              type: string
+              default: 256Mi
+
+  preRenderValidations:
+    - rule: ${size(workload.endpoints) == 1 && workload.endpoints.all(name, ep, ep.port == 80)}
+      message: "An agent has exactly one endpoint, on port 80."
+    - rule: ${workload.container.image.matches("@sha256:[a-f0-9]{64}$")}
+      message: "An agent's image must be pinned by digest, as name@sha256:... or name:tag@sha256:..."
+    - rule: ${parameters.egress.all(e, !e.host.contains("*"))}
+      message: "Wildcard hosts are not allowed."
+
+  resources:
+    - id: ate
+      template:
+        apiVersion: ate.openriti.dev/v1alpha1
+        kind: AteTemplate
+        metadata:
+          name: ${metadata.name}
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          image: ${workload.container.image}
+          command: |
+            ${has(workload.container.command) ? workload.container.command : riti_omit()}
+          args: |
+            ${has(workload.container.args) ? workload.container.args : riti_omit()}
+          # A secret never enters the sandbox: the env var holds a placeholder and the value is injected on egress.
+          env: |
+            ${dependencies.toContainerEnvs().filter(e, has(e.value)).map(e, {"name": e.name, "value": e.value})
+              + (size(configurations.toConfigEnvsByContainer()) > 0
+                  ? configurations.toConfigEnvsByContainer()[0].envs.map(e, {"name": e.name, "value": e.value})
+                  : [])
+              + (size(configurations.toSecretEnvsByContainer()) > 0
+                  ? configurations.toSecretEnvsByContainer()[0].envs.map(e, {"name": e.name, "value": "placeholder"})
+                  : [])}
+          readyProbe: |
+            ${parameters.readyProbePath != "" ? {"path": parameters.readyProbePath} : riti_omit()}
+          resources:
+            cpu: ${environmentConfigs.resources.cpu}
+            memory: ${environmentConfigs.resources.memory}
+          state: ${parameters.state}
+          sleep:
+            trigger: ${parameters.sleep.trigger}
+            idleAfter: ${parameters.sleep.idleAfter}
+            maxBusy: ${parameters.sleep.maxBusy}
+            busyProbe: |
+              ${parameters.sleep.busyProbePath != "" ? {"path": parameters.sleep.busyProbePath} : riti_omit()}
+          egress: |
+            ${parameters.egress.map(e,
+              has(e.credential)
+                ? {"host": e.host, "credential": {
+                    "header": e.credential.header,
+                    "prefix": e.credential.prefix,
+                    "secretKeyRef": {
+                      "name": configurations.toSecretEnvsByContainer()[0].resourceName,
+                      "key": e.credential.env}}}
+                : {"host": e.host})}
+
+    # An alias of runtime-proxy, which tells agents apart by it.
+    - id: service
+      template:
+        apiVersion: v1
+        kind: Service
+        metadata:
+          name: '${metadata.releaseLineName == "" ? metadata.componentName : metadata.componentLineName}'
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          type: ExternalName
+          externalName: runtime-proxy.openriti-substrate-runtime.svc.cluster.local
+          ports: ${workload.toServicePorts()}
+
+    - id: secret-env-external
+      forEach: ${configurations.toSecretEnvsByContainer()}
+      var: secretEnv
+      template:
+        apiVersion: external-secrets.io/v1
+        kind: ExternalSecret
+        metadata:
+          name: ${secretEnv.resourceName}
+          namespace: ${metadata.namespace}
+          labels: ${metadata.labels}
+        spec:
+          refreshInterval: 15s
+          secretStoreRef:
+            name: ${dataplane.secretStore}
+            kind: ClusterSecretStore
+          target:
+            name: ${secretEnv.resourceName}
+            creationPolicy: Owner
+          data: |
+            ${secretEnv.envs.map(secret, {
+              "secretKey": secret.name,
+              "remoteRef": {
+                "key": secret.remoteRef.key,
+                ?"property": secret.remoteRef.?property
+              }
+            })}

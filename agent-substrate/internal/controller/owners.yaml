@@ -1,0 +1,6 @@
+# What an AteTemplate can belong to, first match wins. Log collectors must know the same prefixes.
+owners:
+  - prefix: comp
+    label: openriti.dev/component-uid
+  - prefix: res
+    label: openriti.dev/resource-uid

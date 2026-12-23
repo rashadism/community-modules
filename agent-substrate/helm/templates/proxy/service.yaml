@@ -1,0 +1,15 @@
+# Every agent's Service is an ExternalName alias of this one, so this is the port agents are called on.
+apiVersion: v1
+kind: Service
+metadata:
+  name: runtime-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: runtime-proxy
+  ports:
+  - name: http
+    port: 80
+    targetPort: http

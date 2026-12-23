@@ -1,0 +1,98 @@
+global:
+  commonLabels: {}
+  imagePullSecrets: []
+
+kubernetesClusterDomain: cluster.local
+
+# One image holds runtime-controller, runtime-api and runtime-proxy.
+image:
+  repository: cr.openriti.dev/openriti-platform/agent-substrate-runtime
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+postgres:
+  # Secret in the release namespace that holds the connection string. Required.
+  connectionStringSecretRef:
+    name: ""
+    key: connection-string
+
+# The Agent Substrate install this chart runs beside.
+substrate:
+  namespace: ate-system
+  trustDomain: cluster.local
+  # Each of these is derived from the namespace when empty.
+  api: ""
+  router: ""
+  actorTokenIssuer: ""
+  signers:
+    podIdentity: podidentity.podcert.ate.dev/identity
+    serviceDNS: servicedns.podcert.ate.dev/identity
+  credentialProvider:
+    uriHost: k8s.io/default
+    policyConfigMap: k8s-credential-provider-namespace-policy
+    policyKey: namespace-policy.yaml
+
+# The ServiceAccount token every component pod of a project with agents gets, to call agents with.
+componentToken:
+  audience: openriti-substrate-runtime
+  mountPath: /var/run/secrets/ate.openriti.dev
+  envVar: ATE_TOKEN_FILE
+
+# The data plane's cluster agent applies AteTemplates and worker pools.
+clusterAgent:
+  serviceAccount:
+    name: cluster-agent-dataplane
+    namespace: openriti-data-plane
+
+# The API the portal and the CLI manage sessions through. It is served only when openritiApiUrl is set.
+userApi:
+  # URL of the OpenRiti API, which decides what a user may do.
+  openritiApiUrl: ""
+  # Actions a role names to let a user see, suspend or wake, and delete sessions.
+  actions:
+    view: substrate.session:view
+    update: substrate.session:update
+    delete: substrate.session:delete
+  # Route on the data plane's gateway that exposes the API.
+  http:
+    enabled: false
+    hostnames: []
+    gateway:
+      name: gateway-default
+      namespace: openriti-data-plane
+
+# Hosts a session may send telemetry to, when the workload's OTEL_EXPORTER_OTLP_*ENDPOINT names one.
+traces:
+  collectors:
+    - opentelemetry-collector.openriti-observability-plane.svc.cluster.local
+
+networkPolicy:
+  enabled: true
+
+controller:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+
+api:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+proxy:
+  replicas: 1
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi

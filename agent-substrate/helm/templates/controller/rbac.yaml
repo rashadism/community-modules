@@ -1,0 +1,105 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: runtime-controller-{{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+rules:
+- apiGroups: ["ate.openriti.dev"]
+  resources: ["atetemplates"]
+  verbs: ["get", "list", "watch", "update", "patch"]
+- apiGroups: ["ate.openriti.dev"]
+  resources: ["atetemplates/status", "atetemplates/finalizers"]
+  verbs: ["update", "patch"]
+- apiGroups: [""]
+  resources: ["namespaces", "services"]
+  verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: runtime-controller-{{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: runtime-controller-{{ .Release.Namespace }}
+subjects:
+- kind: ServiceAccount
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+---
+# Leader election.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+rules:
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  verbs: ["create"]
+- apiGroups: ["coordination.k8s.io"]
+  resources: ["leases"]
+  resourceNames: ["runtime-controller.ate.openriti.dev"]
+  verbs: ["get", "update", "patch"]
+- apiGroups: [""]
+  resources: ["events"]
+  verbs: ["create", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runtime-controller
+subjects:
+- kind: ServiceAccount
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+---
+# The credential provider's policy, where the controller adds a grant per project environment.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: runtime-controller-{{ .Release.Namespace }}
+  namespace: {{ .Values.substrate.namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+rules:
+- apiGroups: [""]
+  resources: ["configmaps"]
+  resourceNames: [{{ .Values.substrate.credentialProvider.policyConfigMap | quote }}]
+  verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: runtime-controller-{{ .Release.Namespace }}
+  namespace: {{ .Values.substrate.namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: runtime-controller-{{ .Release.Namespace }}
+subjects:
+- kind: ServiceAccount
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}

@@ -1,0 +1,59 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-controller
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+    app.kubernetes.io/component: controller
+spec:
+  replicas: {{ .Values.controller.replicas }}
+  selector:
+    matchLabels:
+      app: runtime-controller
+  template:
+    metadata:
+      labels:
+        {{- include "runtime.labels" . | nindent 8 }}
+        app: runtime-controller
+    spec:
+      serviceAccountName: runtime-controller
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "runtime.podSecurityContext" . | nindent 8 }}
+      containers:
+      - name: controller
+        image: {{ include "runtime.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ["/usr/local/bin/runtime-controller"]
+        args:
+        - --leader-elect
+        - --substrate-api={{ include "runtime.substrate.api" . }}
+        {{- include "runtime.substrate.args" . | nindent 8 }}
+        - --runtime-api-principal={{ include "runtime.principal" (dict "root" . "name" "runtime-api") }}
+        - --cluster-domain={{ .Values.kubernetesClusterDomain }}
+        - --trace-collectors={{ join "," .Values.traces.collectors }}
+        - --grants-configmap-namespace={{ .Values.substrate.namespace }}
+        - --grants-configmap-name={{ .Values.substrate.credentialProvider.policyConfigMap }}
+        - --grants-configmap-key={{ .Values.substrate.credentialProvider.policyKey }}
+        env:
+        {{- include "runtime.env" . | nindent 8 }}
+        ports:
+        - name: metrics
+          containerPort: 8080
+        - name: health
+          containerPort: 8081
+        {{- include "runtime.probes" . | nindent 8 }}
+        resources:
+          {{- toYaml .Values.controller.resources | nindent 10 }}
+        securityContext:
+          {{- include "runtime.containerSecurityContext" . | nindent 10 }}
+        volumeMounts:
+        - name: substrate
+          mountPath: /var/run/substrate
+          readOnly: true
+      volumes:
+      {{- include "runtime.substrate.volume" . | nindent 6 }}

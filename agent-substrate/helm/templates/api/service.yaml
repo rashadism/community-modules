@@ -1,0 +1,32 @@
+# Agents call this address about their own session, and runtime-proxy sends the session API here.
+apiVersion: v1
+kind: Service
+metadata:
+  name: runtime-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: runtime-api
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+{{- if .Values.userApi.openritiApiUrl }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: runtime-api-users
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  selector:
+    app: runtime-api
+  ports:
+  - name: users
+    port: 80
+    targetPort: users
+{{- end }}

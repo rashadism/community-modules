@@ -1,0 +1,97 @@
+# A project type whose projects can hold agents. Each environment gets a pool of Agent Substrate workers.
+apiVersion: openriti.dev/v1alpha1
+kind: ClusterProjectType
+metadata:
+  name: with-agents
+  annotations:
+    openriti.dev/display-name: Project with agents
+    openriti.dev/description: >-
+      Provisions the project namespace and, per environment, a pool of Agent
+      Substrate workers for the project's agents.
+  labels:
+    openriti.dev/name: with-agents
+spec:
+  environmentConfigs:
+    openAPIV3Schema:
+      type: object
+      properties:
+        workerPoolSize:
+          type: integer
+          default: 2
+        # The gVisor worker image of the Agent Substrate release that is installed.
+        workerImage:
+          type: string
+          default: ghcr.io/agent-substrate/substrate/ateworker-gvisor:v1.1.0
+        namespaceLabels:
+          type: object
+          additionalProperties:
+            type: string
+          default: {}
+  validations:
+    - rule: ${environmentConfigs.workerPoolSize >= 1 && environmentConfigs.workerPoolSize <= 20}
+      message: "workerPoolSize must be between 1 and 20."
+  resources:
+    - id: cell-namespace
+      template:
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: ${metadata.namespace}
+          # The platform's labels win. The atespace label gets the project's component pods their token for calling agents.
+          labels: |
+            ${riti_merge(environmentConfigs.namespaceLabels, metadata.labels, {"ate.openriti.dev/atespace": metadata.namespace})}
+
+    # Workers need privileges a project namespace should not allow, so they get a namespace of their own.
+    - id: workers-namespace
+      template:
+        apiVersion: v1
+        kind: Namespace
+        metadata:
+          name: ${riti_dns_label(metadata.namespace, "workers")}
+          labels: |
+            ${riti_merge(metadata.labels, {"pod-security.kubernetes.io/enforce": "privileged"})}
+
+    # runtime-controller pins the project environment's actor templates to the pool with this label.
+    - id: agent-worker-pool
+      template:
+        apiVersion: ate.dev/v1
+        kind: WorkerPool
+        metadata:
+          name: workers
+          namespace: ${riti_dns_label(metadata.namespace, "workers")}
+          labels:
+            ate.openriti.dev/atespace: ${metadata.namespace}
+        spec:
+          replicas: ${environmentConfigs.workerPoolSize}
+          workerImage: ${environmentConfigs.workerImage}
+          sandboxClasses:
+            - name: gvisor
+          template:
+            labels: ${metadata.labels}
+            resources:
+              requests:
+                cpu: 100m
+                memory: 256Mi
+              limits:
+                cpu: "1"
+                memory: 1Gi
+
+    # An agent's calls to its project's components arrive from Agent Substrate's egress gateway.
+    - id: admit-agent-calls
+      template:
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: admit-agent-calls
+          namespace: ${metadata.namespace}
+        spec:
+          podSelector: {}
+          policyTypes: [Ingress]
+          ingress:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: ate-system
+                  podSelector:
+                    matchLabels:
+                      app: atenet-egress

@@ -1,0 +1,22 @@
+apiVersion: v2
+name: openriti-substrate-runtime
+description: |
+  Runs stateful, per-session workloads such as agents on Agent Substrate,
+  as OpenRiti components. Each session gets a sandbox of its own, which is
+  suspended while idle and restored on the next call.
+type: application
+kubeVersion: ">=1.37.0-0"
+# Version strategy: latest-dev for development, replaced by CI for releases
+version: 0.0.0-latest-dev
+appVersion: "latest-dev"
+keywords:
+  - openriti
+  - agent
+  - agent-substrate
+  - sandbox
+home: https://github.com/openriti-platform/ecosystem-modules/tree/main/agent-substrate
+sources:
+  - https://github.com/openriti-platform/ecosystem-modules
+  - https://github.com/agent-substrate/substrate
+annotations:
+  openriti.dev/module-category: AI

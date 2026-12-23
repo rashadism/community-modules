@@ -1,0 +1,9 @@
+{{- if not .Values.postgres.connectionStringSecretRef.name }}
+{{- fail "postgres.connectionStringSecretRef.name is required: the name of a Secret in the release namespace that holds the Postgres connection string." }}
+{{- end }}
+{{- if not (.Capabilities.APIVersions.Has "ate.dev/v1/WorkerPool") }}
+{{- fail "Agent Substrate is not installed in this cluster: the ate.dev/v1 WorkerPool resource is missing. Install Agent Substrate first." }}
+{{- end }}
+{{- if and .Values.userApi.http.enabled (not .Values.userApi.openritiApiUrl) }}
+{{- fail "userApi.http.enabled needs userApi.openritiApiUrl, since the API is served only when it can ask the OpenRiti API what a user may do." }}
+{{- end }}

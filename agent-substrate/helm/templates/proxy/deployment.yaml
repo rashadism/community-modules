@@ -1,0 +1,54 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-proxy
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+    app.kubernetes.io/component: proxy
+spec:
+  replicas: {{ .Values.proxy.replicas }}
+  selector:
+    matchLabels:
+      app: runtime-proxy
+  template:
+    metadata:
+      labels:
+        {{- include "runtime.labels" . | nindent 8 }}
+        app: runtime-proxy
+    spec:
+      serviceAccountName: runtime-proxy
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "runtime.podSecurityContext" . | nindent 8 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: proxy
+        image: {{ include "runtime.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ["/usr/local/bin/runtime-proxy"]
+        args:
+        {{- include "runtime.substrate.args" . | nindent 8 }}
+        {{- include "runtime.caller.args" . | nindent 8 }}
+        - --runtime-api=http://{{ include "runtime.api.host" . }}
+        env:
+        {{- include "runtime.env" . | nindent 8 }}
+        ports:
+        - name: http
+          containerPort: 8080
+        - name: health
+          containerPort: 8081
+        {{- include "runtime.probes" . | nindent 8 }}
+        resources:
+          {{- toYaml .Values.proxy.resources | nindent 10 }}
+        securityContext:
+          {{- include "runtime.containerSecurityContext" . | nindent 10 }}
+        volumeMounts:
+        - name: substrate
+          mountPath: /var/run/substrate
+          readOnly: true
+      volumes:
+      {{- include "runtime.substrate.volume" . | nindent 6 }}

@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: runtime-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      app: runtime-api
+  template:
+    metadata:
+      labels:
+        {{- include "runtime.labels" . | nindent 8 }}
+        app: runtime-api
+    spec:
+      serviceAccountName: runtime-api
+      {{- with .Values.global.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- include "runtime.podSecurityContext" . | nindent 8 }}
+      terminationGracePeriodSeconds: 60
+      containers:
+      - name: api
+        image: {{ include "runtime.image" . | quote }}
+        imagePullPolicy: {{ .Values.image.pullPolicy }}
+        command: ["/usr/local/bin/runtime-api"]
+        args:
+        - --substrate-api={{ include "runtime.substrate.api" . }}
+        {{- include "runtime.substrate.args" . | nindent 8 }}
+        {{- include "runtime.caller.args" . | nindent 8 }}
+        - {{ printf "--session-audience=%s/session" .Values.componentToken.audience | quote }}
+        - --credential-provider={{ .Values.substrate.credentialProvider.uriHost }}
+        - --self-host={{ include "runtime.api.host" . }}
+        {{- with .Values.userApi.openritiApiUrl }}
+        - --openriti-api={{ . }}
+        - --view-action={{ $.Values.userApi.actions.view }}
+        - --update-action={{ $.Values.userApi.actions.update }}
+        - --delete-action={{ $.Values.userApi.actions.delete }}
+        {{- end }}
+        env:
+        {{- include "runtime.env" . | nindent 8 }}
+        ports:
+        - name: http
+          containerPort: 8080
+        - name: health
+          containerPort: 8081
+        - name: users
+          containerPort: 8082
+        {{- include "runtime.probes" . | nindent 8 }}
+        resources:
+          {{- toYaml .Values.api.resources | nindent 10 }}
+        securityContext:
+          {{- include "runtime.containerSecurityContext" . | nindent 10 }}
+        volumeMounts:
+        - name: substrate
+          mountPath: /var/run/substrate
+          readOnly: true
+      volumes:
+      {{- include "runtime.substrate.volume" . | nindent 6 }}

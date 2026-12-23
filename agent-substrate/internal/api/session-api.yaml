@@ -1,0 +1,456 @@
+# Copyright 2026 The OpenRiti Authors
+# SPDX-License-Identifier: Apache-2.0
+
+openapi: 3.0.3
+info:
+  title: OpenRiti Agent Substrate Session API
+  description: |
+    The API a component uses to hold sessions with an agent that runs on Agent Substrate.
+    It is served in the data plane by the Substrate runtime, at the address a component gets for
+    the agent through its dependencies.
+
+    Each session has a sandbox of its own. The sandbox is suspended while the session is idle
+    and restored on the next call.
+
+    A session is started with `POST /_ate/v1alpha1/sessions`. Every request to the agent's
+    address outside `/_ate/` is the agent's own traffic: it must carry the session's id in the
+    `X-Session-Id` header and is passed to that session's sandbox unchanged, whatever its path,
+    method or protocol. A request without the header is answered 400 with `SESSION_REQUIRED`.
+
+    When Agent Substrate cannot wake the sandbox for such a request, its router answers 503 with
+    a plain-text reason: no worker has room, the sandbox is still waking, or it has crashed.
+    Wait before sending the request again. The router answers 504 when a response takes longer
+    than its route timeout, and the agent may still be working on that request.
+
+    Only components and agents in the agent's own project environment are admitted. On every
+    call, to the session API and to a session, a component sends a Kubernetes ServiceAccount
+    token as a Bearer token. The token must have been issued to the component's pod for the
+    runtime's audience. An agent sends the `X-Actor-Token` header instead. Neither credential
+    reaches the agent that is called.
+
+    A session can be suspended or deleted only by the caller that started it. An agent sees and
+    manages only the sessions it started.
+
+    The API is `v1alpha1` and may change in incompatible ways.
+  version: 0.1.0
+  contact:
+    name: OpenRiti Team
+  license:
+    name: Apache 2.0
+    url: https://www.apache.org/licenses/LICENSE-2.0.html
+
+servers:
+  - url: http://{agent}
+    description: The agent's address, as injected into a component that depends on it
+    variables:
+      agent:
+        default: agent
+
+security:
+  - ComponentToken: []
+  - ActorToken: []
+
+tags:
+  - name: Sessions
+    description: Sessions of the agent at this address
+  - name: Own session
+    description: Calls an agent makes about the session it is running in
+
+paths:
+  /_ate/v1alpha1/sessions:
+    post:
+      tags: [Sessions]
+      operationId: createSession
+      summary: Start a session
+      description: |
+        Starts a session and its sandbox. The call is safe to repeat: the same `requestId` from
+        the same caller on the same agent returns the session the first call made, for as long as
+        that session is `Creating` or `Ready`. After that the `requestId` starts a new session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSessionRequest'
+      responses:
+        '201':
+          description: The session was started
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '200':
+          description: A session already exists for this `requestId`
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '502':
+          description: The session's sandbox could not be set up (`SESSION_FAILED`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /_ate/v1alpha1/sessions/{sessionId}:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    get:
+      tags: [Sessions]
+      operationId: getSession
+      summary: Get a session
+      description: Returns the session and the state of its sandbox. It does not wake the sandbox.
+      responses:
+        '200':
+          description: The session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      tags: [Sessions]
+      operationId: deleteSession
+      summary: Delete a session
+      description: |
+        Deletes the session, its sandbox and the state saved for it. This cannot be undone. Only
+        the caller that started the session can delete it.
+      responses:
+        '204':
+          description: The session was deleted
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /_ate/v1alpha1/sessions/{sessionId}/suspend:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [Sessions]
+      operationId: suspendSession
+      summary: Suspend a session
+      description: |
+        Saves the sandbox's state and frees it now, without waiting for the session to go idle.
+        The next call to the session wakes it. Only the caller that started the session can
+        suspend it.
+      responses:
+        '200':
+          description: The session was suspended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /_ate/v1alpha1/sessions/{sessionId}/wake:
+    parameters:
+      - $ref: '#/components/parameters/SessionId'
+    post:
+      tags: [Sessions]
+      operationId: wakeSession
+      summary: Wake a session
+      description: |
+        Restores a suspended sandbox now. A call to the session wakes it as well, so this is only
+        needed to have it running ahead of the first call.
+      responses:
+        '200':
+          description: The session is awake
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+
+  /_ate/v1alpha1/session/suspend:
+    post:
+      tags: [Own session]
+      operationId: suspendOwnSession
+      summary: Suspend the session the caller runs in
+      description: |
+        Lets an agent suspend its own session when it has nothing left to do. The agent calls
+        runtime-api's own address for this, not another agent's. The session is the one the
+        actor token identifies. The answer is sent first and the sandbox is suspended after it.
+      servers:
+        - url: http://runtime-api.{namespace}.svc.cluster.local
+          description: runtime-api's own address
+          variables:
+            namespace:
+              default: openriti-substrate-runtime
+      security:
+        - ActorToken: []
+      responses:
+        '202':
+          description: The session will be suspended
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '429':
+          description: Too many suspends are in progress (`TOO_MANY_REQUESTS`)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+
+components:
+  securitySchemes:
+    ComponentToken:
+      type: http
+      scheme: bearer
+      description: |
+        Sent by a component. A Kubernetes ServiceAccount token issued to the component's pod for
+        the runtime's audience. Kubernetes renews the token's file, so read it again for each call.
+    ActorToken:
+      type: apiKey
+      in: header
+      name: X-Actor-Token
+      description: |
+        Sent by an agent, with any value. Agent Substrate replaces the value with a token that
+        identifies the calling session.
+
+  parameters:
+    SessionId:
+      name: sessionId
+      in: path
+      required: true
+      description: The session's id, as returned when it was started
+      schema:
+        type: string
+        format: uuid
+    SessionIdHeader:
+      name: X-Session-Id
+      in: header
+      required: true
+      description: |
+        The session a request to the agent is for. Required on every request to the agent's
+        address outside `/_ate/`.
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequest:
+      description: The request is not valid (`INVALID_REQUEST`)
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: |
+        The call carries no token the runtime accepts (`UNAUTHORIZED`), or an agent's call lacks
+        a valid `X-Actor-Token` header (`ACTOR_TOKEN_REQUIRED`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: |
+        The caller did not start the session it tried to suspend or delete (`FORBIDDEN`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: |
+        There is no such session for this agent (`SESSION_NOT_FOUND`), or no agent at this address
+        for this caller (`AGENT_NOT_FOUND`). An agent of another project is reported the same way.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: |
+        Another operation is in progress on the session (`SESSION_BUSY`), the session is not in
+        the Ready state (`SESSION_NOT_READY`), or its sandbox cannot be woken because it crashed or
+        is larger than every worker (`SESSION_FAILED`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: |
+        The agent has no revision ready for sessions (`AGENT_NOT_READY`). Or the runtime is not
+        ready, no worker has room for the session, or Agent Substrate did not answer
+        (`UNAVAILABLE`). Try again after the wait in `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds to wait before trying again
+          schema:
+            type: integer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+
+  schemas:
+    CreateSessionRequest:
+      type: object
+      required: [requestId]
+      properties:
+        requestId:
+          type: string
+          pattern: '^[A-Za-z0-9._:-]{1,128}$'
+          description: |
+            Chosen by the caller. Sending it again returns the session that caller's first call
+            made, so a create can be retried. Once that session is deleted, failed or lost, the
+            same value starts a new one.
+          example: user-42
+
+    Session:
+      type: object
+      required: [id, state, revision, createdAt, lastActivity]
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The session's id. Send it in the `X-Session-Id` header on calls to the agent.
+        state:
+          $ref: '#/components/schemas/SessionState'
+        revision:
+          type: string
+          description: The revision of the agent the session runs on. A session stays on the revision it started on.
+        actor:
+          type: string
+          description: |
+            The state Agent Substrate reports for the session's sandbox, such as `Running` or
+            `Suspended`. Left out when it was not looked up.
+          example: Suspended
+        message:
+          type: string
+          description: Why the session is in its state, when there is something to say
+        creator:
+          $ref: '#/components/schemas/SessionCreator'
+        createdAt:
+          type: string
+          format: date-time
+        lastActivity:
+          type: string
+          format: date-time
+          description: When the session was last called or last reported work
+
+    SessionCreator:
+      type: object
+      description: |
+        Who started the session. Returned by the management endpoints only, since the id of a
+        session is what a caller needs to use it.
+      required: [kind, id]
+      properties:
+        kind:
+          type: string
+          enum: [Component, Session, Pod]
+        id:
+          type: string
+          description: |
+            The component's UID, the id of the session whose agent started this one, or the
+            namespace and name of a pod that belongs to no component.
+
+    SessionState:
+      type: string
+      description: |
+        `Ready` sessions take calls, whether their sandbox is running or suspended. `Failed` and
+        `Lost` sessions are over: the sandbox could not be set up, or is gone.
+      enum: [Creating, Ready, Failed, Deleting, Deleted, Lost]
+
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/ErrorCode'
+            message:
+              type: string
+              description: For people. Do not match on it.
+
+    ErrorCode:
+      type: string
+      description: Says what went wrong, for programs. New codes may be added.
+      enum:
+        - INVALID_REQUEST
+        - SESSION_REQUIRED
+        - ACTOR_TOKEN_REQUIRED
+        - UNAUTHORIZED
+        - CALLER_UNKNOWN
+        - FORBIDDEN
+        - AGENT_NOT_FOUND
+        - SESSION_NOT_FOUND
+        - NOT_FOUND
+        - METHOD_NOT_ALLOWED
+        - SESSION_BUSY
+        - SESSION_NOT_READY
+        - TOO_MANY_REQUESTS
+        - SESSION_FAILED
+        - UPSTREAM_ERROR
+        - AGENT_NOT_READY
+        - UNAVAILABLE
+        - INTERNAL
+      x-enum-varnames:
+        - InvalidRequest
+        - SessionRequired
+        - ActorTokenRequired
+        - Unauthorized
+        - CallerUnknown
+        - Forbidden
+        - AgentNotFound
+        - SessionNotFound
+        - NotFound
+        - MethodNotAllowed
+        - SessionBusy
+        - SessionNotReady
+        - TooManyRequests
+        - SessionFailed
+        - UpstreamError
+        - AgentNotReady
+        - Unavailable
+        - Internal

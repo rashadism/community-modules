@@ -1,0 +1,79 @@
+# Gives every component pod in a project that holds agents the token it calls agents with.
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicy
+metadata:
+  name: runtime-component-token-{{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: ["v1"]
+      operations: ["CREATE"]
+      resources: ["pods"]
+  matchConditions:
+  - name: component-pod
+    expression: >-
+      has(object.metadata.labels) &&
+      ("openriti.dev/component-uid" in object.metadata.labels ||
+      "openriti.dev/release-line-component-uid" in object.metadata.labels)
+  - name: no-token-volume-yet
+    expression: >-
+      !has(object.spec.volumes) || !object.spec.volumes.exists(v, v.name == "runtime-component-token")
+  # A pod that could not be given its token still starts. Its calls to agents are refused.
+  failurePolicy: Ignore
+  reinvocationPolicy: Never
+  variables:
+  # CEL only takes values of mixed types in one map as dyn.
+  - name: tokenVolume
+    expression: >-
+      {"name": dyn("runtime-component-token"), "projected": dyn({"sources": [{"serviceAccountToken":
+      {"audience": dyn({{ .Values.componentToken.audience | quote }}), "expirationSeconds": dyn(600), "path": dyn("token")}}]})}
+  mutations:
+  - patchType: JSONPatch
+    jsonPatch:
+      expression: >-
+        has(object.spec.volumes)
+        ? [JSONPatch{op: "add", path: "/spec/volumes/-", value: variables.tokenVolume}]
+        : [JSONPatch{op: "add", path: "/spec/volumes", value: [variables.tokenVolume]}]
+  # Does nothing unless the volume was added, and leaves alone a path or variable the container already uses.
+  - patchType: ApplyConfiguration
+    applyConfiguration:
+      expression: >-
+        has(object.spec.volumes) && object.spec.volumes.exists(v, v.name == "runtime-component-token")
+        ? Object{
+          spec: Object.spec{
+            containers: object.spec.containers
+              .filter(c, !has(c.volumeMounts) || !c.volumeMounts.exists(m, m.mountPath == {{ .Values.componentToken.mountPath | quote }}))
+              .map(c, Object.spec.containers{
+                name: c.name,
+                volumeMounts: [Object.spec.containers.volumeMounts{
+                  name: "runtime-component-token",
+                  mountPath: {{ .Values.componentToken.mountPath | quote }},
+                  readOnly: true
+                }],
+                env: has(c.env) && c.env.exists(e, e.name == {{ .Values.componentToken.envVar | quote }})
+                  ? []
+                  : [Object.spec.containers.env{
+                    name: {{ .Values.componentToken.envVar | quote }},
+                    value: {{ printf "%s/token" .Values.componentToken.mountPath | quote }}
+                  }]
+              })
+          }
+        }
+        : Object{}
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingAdmissionPolicyBinding
+metadata:
+  name: runtime-component-token-{{ .Release.Namespace }}
+  labels:
+    {{- include "runtime.labels" . | nindent 4 }}
+spec:
+  policyName: runtime-component-token-{{ .Release.Namespace }}
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+      - key: ate.openriti.dev/atespace
+        operator: Exists
